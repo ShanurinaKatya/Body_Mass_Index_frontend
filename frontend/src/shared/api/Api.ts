@@ -20,6 +20,8 @@ export interface DsPatientsCategoriesFeedSerializer {
   is_liked?: number;
   likes?: number;
   name?: string;
+  position?: number;
+  total?: number;
   updated_at?: string;
   video_url?: string;
   weight?: number;
@@ -77,6 +79,13 @@ export interface HandlerLoginResponse {
   access_token?: string;
   expires_in?: number;
   token_type?: string;
+}
+
+export interface HandlerPaginatedPatientsCategories {
+  data?: DsPatientsCategoriesTileSerializer[];
+  limit?: number;
+  page?: number;
+  total?: number;
 }
 
 export interface HandlerPublishRequest {
@@ -153,7 +162,7 @@ export class HttpClient<SecurityDataType = unknown> {
   }: ApiConfig<SecurityDataType> = {}) {
     this.instance = axios.create({
       ...axiosConfig,
-      baseURL: axiosConfig.baseURL || "",
+      baseURL: axiosConfig.baseURL || "//localhost:8080/api",
     });
     this.secure = secure;
     this.format = format;
@@ -267,6 +276,7 @@ export class HttpClient<SecurityDataType = unknown> {
 /**
  * @title Body Mass Index API
  * @version 1.0
+ * @baseUrl //localhost:8080/api
  * @contact
  *
  * Веб-сервис услуг. Без авторизации доступно только чтение данных
@@ -276,21 +286,31 @@ export class Api<
 > extends HttpClient<SecurityDataType> {
   patientsCategories = {
     /**
-     * @description Список опубликованных услуг с признаком is_creator; фильтр по возрасту ?age=N
+     * @description Страница опубликованных услуг с признаком is_creator; фильтр по возрасту ?age=N, пагинация ?page=N&limit=M
      *
      * @tags patients_categories
      * @name PatientsCategoriesList
-     * @summary Плитка опубликованных услуг
+     * @summary Плитка опубликованных услуг (пагинация)
      * @request GET:/patients_categories
      */
     patientsCategoriesList: (
       query?: {
         /** возраст для фильтрации */
         age?: number;
+        /**
+         * номер страницы (с 1)
+         * @default 1
+         */
+        page?: number;
+        /**
+         * размер страницы (1..100)
+         * @default 10
+         */
+        limit?: number;
       },
       params: RequestParams = {},
     ) =>
-      this.request<DsPatientsCategoriesTileSerializer[], string>({
+      this.request<HandlerPaginatedPatientsCategories, string>({
         path: `/patients_categories`,
         method: "GET",
         query: query,
@@ -353,11 +373,11 @@ export class Api<
       }),
 
     /**
-     * @description Первая услуга или следующая после id при ?id=X&next=true; признак is_liked
+     * @description Случайный набор из 100 неповторяющихся карточек в Redis с порядковыми номерами. Без параметров — первая карточка сессии, ?next=true — следующая; после 100-й формируется новый набор. ?id=X — конкретная карточка (например, переход из плитки). Авторизованный пользователь определяется по JWT, гость — по заголовку X-Session-Id.
      *
      * @tags patients_categories
      * @name FeedList
-     * @summary Лента опубликованных услуг
+     * @summary Лента опубликованных услуг (Redis-сессия)
      * @request GET:/patients_categories/feed
      */
     feedList: (

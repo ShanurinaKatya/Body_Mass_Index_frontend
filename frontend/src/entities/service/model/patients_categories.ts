@@ -1,4 +1,5 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit'
+import type { PayloadAction } from '@reduxjs/toolkit'
 
 import type { RootState } from '../../../app/store/patients_categories'
 import { api } from '../../../shared/api/patients_categories'
@@ -6,7 +7,7 @@ import type {
   DsPatientsCategoriesFeedSerializer,
   DsPatientsCategoriesSerializer,
 } from '../../../shared/api/Api'
-import { MAX_AGE } from '../../../shared/config/patients_categories'
+import { MAX_AGE, TILES_PER_PAGE } from '../../../shared/config/patients_categories'
 import type { PatientsCategorie } from '../../../shared/model/patients_categories'
 import {
   getMockFeed,
@@ -20,6 +21,9 @@ export interface ServicesState {
   loading: boolean
   error: string | null
   usingMock: boolean
+  currentPage: number
+  totalPages: number
+  total: number
 }
 
 const initialState: ServicesState = {
@@ -29,6 +33,9 @@ const initialState: ServicesState = {
   loading: false,
   error: null,
   usingMock: false,
+  currentPage: 1,
+  totalPages: 1,
+  total: 0,
 }
 
 type RawService = DsPatientsCategoriesSerializer &
@@ -49,28 +56,38 @@ const normalize = (raw: RawService | undefined): PatientsCategorie => ({
   updated_at: raw?.updated_at ?? '',
   is_creator: raw?.is_creator ?? 0,
   is_liked: raw?.is_liked ?? 0,
+  position: raw?.position ?? 0,
+  total: raw?.total ?? 0,
 })
 
-// Плитка: фильтр по возрасту хранится в Redux и уходит в запрос к бэкенду.
+// Плитка: фильтр по возрасту и номер страницы хранятся в Redux
+// и уходят в запрос к бэкенду. Страницы — последние 12 услуг.
 // Гость при недоступном сервисе получает mock-коллекцию.
 export const fetchTiles = createAsyncThunk<
-  { items: PatientsCategorie[]; usingMock: boolean },
+  { items: PatientsCategorie[]; total: number; usingMock: boolean },
   void,
   { state: RootState }
 >('services/fetchTiles', async (_, { getState, rejectWithValue }) => {
-  const { filter, user } = getState()
-  const query = filter.age < MAX_AGE ? { age: filter.age } : undefined
+  const { filter, user, services } = getState()
+  const query = {
+    page: services.currentPage,
+    limit: TILES_PER_PAGE,
+    ...(filter.age < MAX_AGE ? { age: filter.age } : {}),
+  }
 
   try {
     const response =
       await api.patientsCategories.patientsCategoriesList(query)
+    const data = response.data
     return {
-      items: (response.data ?? []).map((item) => normalize(item)),
+      items: (data.data ?? []).map((item) => normalize(item)),
+      total: data.total ?? 0,
       usingMock: false,
     }
   } catch {
     if (!user.isAuthenticated) {
-      return { items: getMockTiles(filter.age), usingMock: true }
+      const items = getMockTiles(filter.age)
+      return { items, total: items.length, usingMock: true }
     }
     return rejectWithValue('Не удалось загрузить плитку услуг')
   }
@@ -179,6 +196,9 @@ const servicesSlice = createSlice({
     clearServicesError(state) {
       state.error = null
     },
+    setCurrentPage(state, action: PayloadAction<number>) {
+      state.currentPage = action.payload
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -189,11 +209,15 @@ const servicesSlice = createSlice({
       .addCase(fetchTiles.fulfilled, (state, action) => {
         state.loading = false
         state.tiles = action.payload.items
+        state.total = action.payload.total
+        state.totalPages = Math.ceil(action.payload.total / TILES_PER_PAGE)
         state.usingMock = action.payload.usingMock
       })
       .addCase(fetchTiles.rejected, (state, action) => {
         state.loading = false
         state.tiles = []
+        state.total = 0
+        state.totalPages = 1
         state.error = action.payload as string
       })
       .addCase(fetchFeed.pending, (state) => {
@@ -285,5 +309,5 @@ const servicesSlice = createSlice({
   },
 })
 
-export const { clearServicesError } = servicesSlice.actions
+export const { clearServicesError, setCurrentPage } = servicesSlice.actions
 export default servicesSlice.reducer

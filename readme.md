@@ -135,7 +135,8 @@ store
 - **Иконка «Вес»** — вес текущей услуги в кг (`service.weight`);
 - **Иконка «Возраст»** — возраст в годах (`service.age`);
 - **Иконка «Лайк»** — количество лайков услуги (`service.likes`);
-- **Кнопка «Далее»** — показывает следующую услугу из mock-коллекции, список зациклен;
+- **Кнопка «Далее»** — следующая карточка ленты в Redis-сессии (`?next=true`), счётчик увеличивается; после 100-й карточки бэкенд формирует новый случайный набор из 100 и нумерация начинается снова с 1/100;
+- **Счётчик «N / 100»** — порядковый номер карточки в наборе сессии (`service.position` / `service.total`), показывается над названием;
 - **Заголовок** — название текущей услуги (`service.name`);
 - **Описание** — по умолчанию показывается одна строка;
 - **Кнопки «ещё» / «меньше»** — раскрывают описание целиком или сворачивают обратно.
@@ -144,13 +145,14 @@ store
 
 ## Страница «Плитка» — `/cards`
 
-Список услуг сеткой 2 колонки (по 2 карточки в ряду) под белым липким хедером.
+Список услуг сеткой (1, 2 или 3 колонки — см. «Адаптивность») под белым липким хедером. На странице — 12 услуг (`TILES_PER_PAGE`), пагинация по 12 карточек на страницу.
 
 **Кнопки и поля:**
 
 - **Хедер** — заголовок «Каталог расчётов» и подзаголовок «Специализированные калькуляторы ИМТ»;
 - **Фильтр по возрасту** — ползунок (`range`) со шкалой 0–100 и «пузырьком» текущего значения;
-- **Кнопка «Найти»** — применяет фильтр. Значение **100** (по умолчанию) показывает все услуги, значение **0–99** — только те, у которых возраст ровно равен числу; если такого возраста нет, список пуст. Логика повторяет `GetPublishedByAge` из лабораторной работы №1 (`WHERE status = ? AND age = ?`);
+- **Кнопка «Найти»** — применяет фильтр (и сбрасывает страницу на первую). Значение **100** (по умолчанию) показывает все услуги, значение **0–99** — только те, у которых возраст ровно равен числу; если такого возраста нет, список пуст. Логика повторяет `GetPublishedByAge` из лабораторной работы №1 (`WHERE status = ? AND age = ?`);
+- **Пагинация** (`features/pagination/patients_categories.tsx`) — `react-bootstrap` `Pagination` под сеткой: «в начало», «назад», окно страниц вокруг текущей с многоточиями, «вперёд», «в конец». Скрыта, если страница одна. Номер страницы хранится в Redux (`services.currentPage`), общее число страниц — `totalPages = ceil(total / 12)` из ответа `GET /api/patients_categories?page=N&limit=12`;
 - **Карточка услуги** (компонент `ServiceCard`):
   - изображение — при пустом `image_url` подставляется `/DefaultImage.jpg`, при ошибке загрузки то же значение задаёт `onError`;
   - название услуги;
@@ -234,6 +236,44 @@ mkcert create-cert --domains localhost 127.0.0.1 ::1 <IP-ноутбука>   # c
 
 Чтобы телефон доверялся сертификату, установите `ca.crt` на устройство (или подтвердите предупреждение браузера).
 
+## Доп: пагинация, индексы, лента в Redis (+4 балла)
+
+### Запуск и подготовка данных
+
+```bash
+# 1. БД, Redis (и Adminer) + MinIO — если ещё не подняты
+cd ~/bmstu/body_mass_index/backend/db && docker compose up -d
+cd ../minio && docker compose up -d
+
+# 2. Миграции
+cd ~/bmstu/body_mass_index/backend && go run ./cmd/migrate
+
+# 3. 100 000 опубликованных услуг (флаг -count, -user, -password)
+go run ./cmd/seed
+
+# 4. Бэкенд
+go run ./cmd/patients_categories
+
+# 5. Фронтенд (в другом терминале)
+cd ~/bmstu/frontend_body_mass_intex/frontend && npm run dev
+```
+
+### Что сделано
+
+- **Seed** — `backend/cmd/seed`: faker-генерация 100 000 услуг (`status=published`, `age` 0–99, `weight` 30–150), вставка пачками по 1000.
+- **Пагинация** — `GET /api/patients_categories?page=N&limit=M&age=K` → `{total, page, limit, data}`; `limit` по умолчанию 10, максимум 100; на фронтенде — `currentPage`/`totalPages`/`total` в `services` slice, компонент `Pagination`, 12 карточек на страницу.
+- **Индекс** — составной `idx_patients_categories_status_age (status, age)` под фильтр плитки; SQL демонстрации `EXPLAIN ANALYZE` до/после/после `DROP INDEX` — в `backend/readme.md` (раздел «Доп: пагинация, индексы, лента в Redis»).
+- **Лента в Redis** — на сессию хранится случайный набор 100 неповторяющихся id (`patients_categories.feed.<owner>.ids`, LIST) и позиция (`...pos`), TTL 24 ч. Владелец: `user.<id>` (из JWT) или `guest.<X-Session-Id>` (UUID из `localStorage`, ключ `patients_categories.feed_session`, заголовок `X-Session-Id`, добавляется axios-интерсептором в `shared/api/patients_categories.ts`). `?next=true` двигает позицию; после 100-й карточки набор пересобирается заново. Карточка ленты содержит `position` (1..100) и `total` (100).
+
+### Порядок показа (скриншоты, доп)
+
+1. **1** — количество услуг в БД > 100000: `docker exec body_mass_index_db psql -U postgres -d body_mass_index -c "SELECT count(*) FROM patients_categories WHERE status='published';"`.
+2. **2–3** — пагинация на бэкенде (Postman/Swagger): `GET /api/patients_categories?page=2&limit=12&age=50` → `{total, page, limit, data}`; `GET /api/patients_categories?page=1&limit=10` → общее количество и первая страница.
+3. **4–5** — React-приложение `/cards`: фильтр по возрасту + пагинация (стрелки/номера страниц), смена страницы меняет карточки.
+4. **6–8** — индекс: `EXPLAIN ANALYZE` без индекса (Seq Scan, ~60 мс), `CREATE INDEX idx_patients_categories_status_age ON patients_categories(status, age); ANALYZE patients_categories;` → `EXPLAIN ANALYZE` с индексом (Index Scan, ~4 мс), `DROP INDEX` → снова Seq Scan (~57 мс). Плюс скрин экрана «Индекс» в Adminer/SQL.
+5. **9–10** — Redis-лента: `KEYS 'patients_categories.feed.*'`, `LLEN` = 100, `LRANGE ... 0 -1` — набор 100 карточек; `GET ...pos`. В приложении `/feed` — счётчик `1 / 100`, нажатие «Далее» → `2 / 100`; после 100-й карточки формируется новый набор (`position` снова 1, в Redis другой список id).
+6. **11** — лента авторизованного пользователя: ключи `patients_categories.feed.user.<id>.*` после входа под `admin`.
+
 ## Порядок показа (скриншоты, лаба 7)
 
 1. **1–2** — GitHub Pages (mock, гость) на телефоне, установка PWA на главный экран.
@@ -246,8 +286,11 @@ mkcert create-cert --domains localhost 127.0.0.1 ::1 <IP-ноутбука>   # c
 ## Проверки
 
 ```bash
-cd frontend
-npm run generate-api
+cd ~/bmstu/body_mass_index/backend && go build ./... && go vet ./...
+cd ~/bmstu/frontend_body_mass_intex/frontend
+# бэкенд запущен — спецификация берётся с http://localhost:8080/swagger/doc.json,
+# либо укажи файл явно (бэкенд лежит в отдельном репозитории):
+SWAGGER_FILE=~/bmstu/body_mass_index/backend/docs/swagger.json npm run generate-api
 npm run lint
 npm run build
 ```

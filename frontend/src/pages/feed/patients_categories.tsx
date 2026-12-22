@@ -94,6 +94,11 @@ const FeedContent: FC<FeedContentProps> = ({
         </div>
 
         <div className="feed-bottom">
+          {feed.position && feed.total ? (
+            <div className="feed-counter">
+              {feed.position} / {feed.total}
+            </div>
+          ) : null}
           <h1 className="feed-title">{feed.name}</h1>
           <p
             className={`feed-description${showFullDesc ? ' feed-description-expanded' : ''}`}

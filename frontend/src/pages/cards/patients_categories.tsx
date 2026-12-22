@@ -8,9 +8,11 @@ import { ServiceCard } from '../../entities/service/patients_categories'
 import {
   deleteService,
   fetchTiles,
+  setCurrentPage,
 } from '../../entities/service/model/patients_categories'
 import { AgeFilter } from '../../features/filter/patients_categories'
 import { setAge } from '../../features/filter/model/patients_categories'
+import { Pagination } from '../../features/pagination/patients_categories'
 import { ROUTES } from '../../shared/config/patients_categories'
 
 export const TilePage: FC = () => {
@@ -18,7 +20,7 @@ export const TilePage: FC = () => {
   const navigate = useNavigate()
 
   const age = useSelector((state: RootState) => state.filter.age)
-  const { tiles, error } = useSelector(
+  const { tiles, error, currentPage, totalPages } = useSelector(
     (state: RootState) => state.services,
   )
   const isAuthenticated = useSelector(
@@ -27,10 +29,20 @@ export const TilePage: FC = () => {
 
   useEffect(() => {
     dispatch(fetchTiles())
-  }, [dispatch])
+  }, [dispatch, currentPage])
 
   const handleFilter = () => {
-    dispatch(fetchTiles())
+    if (currentPage === 1) {
+      dispatch(fetchTiles())
+    } else {
+      // Смена страницы сама перезапустит useEffect выше.
+      dispatch(setCurrentPage(1))
+    }
+  }
+
+  const handlePageChange = (page: number) => {
+    window.scrollTo(0, 0)
+    dispatch(setCurrentPage(page))
   }
 
   const handleOpen = (id: number) => navigate(`${ROUTES.FEED}?id=${id}`)
@@ -65,6 +77,12 @@ export const TilePage: FC = () => {
             />
           ))}
         </div>
+
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          onPageChange={handlePageChange}
+        />
       </div>
     </>
   )

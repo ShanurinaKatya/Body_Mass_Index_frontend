@@ -14,6 +14,8 @@ export interface PatientsCategorie {
   updated_at: string
   is_creator?: number
   is_liked?: number
+  position?: number
+  total?: number
 }
 
 // Mock-данные: используются только гостем, когда бэкенд недоступен.

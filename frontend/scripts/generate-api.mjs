@@ -5,7 +5,9 @@ import { generateApi } from 'swagger-typescript-api'
 
 const SWAGGER_URL =
   process.env.SWAGGER_URL ?? 'http://localhost:8080/swagger/doc.json'
-const SWAGGER_FILE = resolve(process.cwd(), '../backend/docs/swagger.json')
+const SWAGGER_FILE =
+  process.env.SWAGGER_FILE ??
+  resolve(process.cwd(), '../backend/docs/swagger.json')
 
 async function loadSpec() {
   try {
